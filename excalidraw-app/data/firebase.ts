@@ -279,13 +279,41 @@ export const loadFilesFromFirebase = async (
   const loadedFiles: BinaryFileData[] = [];
   const erroredFiles = new Map<FileId, true>();
 
+  const normalizedPrefix = prefix.replace(/^\//, "");
+
+  const fetchStorageObject = async (id: FileId) => {
+    const objectPath = `${normalizedPrefix}/${id}`;
+    const directUrl = `https://firebasestorage.googleapis.com/v0/b/${
+      FIREBASE_CONFIG.storageBucket
+    }/o/${encodeURIComponent(objectPath)}?alt=media`;
+    const proxyUrl = `/api/firebase-storage?bucket=${encodeURIComponent(
+      FIREBASE_CONFIG.storageBucket,
+    )}&path=${encodeURIComponent(objectPath)}`;
+
+    const shouldUseProxyFirst =
+      window.location.hostname !== "localhost" &&
+      window.location.hostname !== "127.0.0.1";
+
+    const primaryUrl = shouldUseProxyFirst ? proxyUrl : directUrl;
+    const fallbackUrl = shouldUseProxyFirst ? directUrl : proxyUrl;
+
+    try {
+      const response = await fetch(primaryUrl);
+
+      if (response.status < 500) {
+        return response;
+      }
+    } catch {
+      // The direct Firebase request can fail if the bucket CORS is not set.
+    }
+
+    return fetch(fallbackUrl);
+  };
+
   await Promise.all(
     [...new Set(filesIds)].map(async (id) => {
       try {
-        const url = `https://firebasestorage.googleapis.com/v0/b/${
-          FIREBASE_CONFIG.storageBucket
-        }/o/${encodeURIComponent(prefix.replace(/^\//, ""))}%2F${id}`;
-        const response = await fetch(`${url}?alt=media`);
+        const response = await fetchStorageObject(id);
         if (response.status < 400) {
           const arrayBuffer = await response.arrayBuffer();
 
